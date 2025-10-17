@@ -575,7 +575,7 @@ public:
         connect(autoBtn, &QPushButton::clicked, this, &MainWindow::onAutodetect);
         left->addWidget(autoBtn);
 
-        QGroupBox *seqBox = new QGroupBox("Command sequence (editable)");
+        QGroupBox *seqBox = new QGroupBox("Command sequence");
         QVBoxLayout *seqV = new QVBoxLayout();
         seqList = new QListWidget();
         seqList->setSelectionMode(QAbstractItemView::SingleSelection);
