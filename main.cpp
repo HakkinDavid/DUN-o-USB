@@ -82,7 +82,7 @@ public slots:
     }
     void runSequence(const QList<CommandStep> &sequence)
     {
-        emit log(logLineText("=== Diagnóstico DUN automático (inicio) ==="));
+        emit log(logLineText("=== Automatic DUN diagnosis (start) ==="));
         context.clear();
 
         if (!prepareSerial())
@@ -95,7 +95,7 @@ public slots:
 
             if (!evaluateCondition(step.condition))
             {
-                emit log(logLineText(QString("Saltando paso %1 (condición falsa: %2)")
+                emit log(logLineText(QString("Skipping step %1 (condition false: %2)")
                                          .arg(step.id, step.condition)));
                 continue;
             }
@@ -109,15 +109,15 @@ public slots:
 
             if (!ok)
             {
-                emit log(logLineText(QString("[!] Paso fallido: %1").arg(step.command)));
+                emit log(logLineText(QString("[!] Step failed: %1").arg(step.command)));
                 break;
             }
         }
 
-        emit log(logLineText("=== Fin del diagnóstico DUN ==="));
-        emit log(logLineText("=== Comenzando el demonio de PPP ==="));
+        emit log(logLineText("=== End of DUN diagnosis ==="));
+        emit log(logLineText("=== Starting PPP daemon ==="));
         startPppd();
-        emit log(logLineText("=== Terminando el demonio de PPP ==="));
+        emit log(logLineText("=== Terminating PPP daemon ==="));
         serial->close();
         emit finished(true);
     }
@@ -128,7 +128,7 @@ public slots:
         if (serial && serial->isOpen())
         {
             serial->close();
-            emit log(logLineText("[*] Puerto serial cerrado (stop)."));
+            emit log(logLineText("[*] Serial port closed (stop)."));
         }
         if (pppProcess)
         {
@@ -136,7 +136,7 @@ public slots:
             pppProcess->waitForFinished(3000);
             delete pppProcess;
             pppProcess = nullptr;
-            emit log(logLineText("[*] pppd detenido (stop)."));
+            emit log(logLineText("[*] pppd stopped (stop)."));
         }
     }
 
@@ -170,7 +170,7 @@ private:
         serial->setFlowControl(QSerialPort::NoFlowControl);
         if (!serial->open(QIODevice::ReadWrite))
         {
-            emit log(logLineText(QString("[!] No se pudo abrir puerto %1: %2").arg(cfg_port, serial->errorString())));
+            emit log(logLineText(QString("[!] Could not open port %1: %2").arg(cfg_port, serial->errorString())));
             return false;
         }
         serial->clear(QSerialPort::AllDirections);
@@ -341,7 +341,7 @@ private:
                 QRegularExpressionMatch m = re.match(accumStr);
                 matched = m.hasMatch();
                 if (!matched)
-                    reason = QString("%1 no cumple con la forma %2 [RegularExpression]").arg(accumStr, expectedPattern);
+                    reason = QString("%1 does not match pattern %2 [RegularExpression]").arg(accumStr, expectedPattern);
                 if (matched)
                 {
                     for (int i = 1; i <= re.captureCount(); ++i)
@@ -352,12 +352,12 @@ private:
             {
                 matched = accumStr.contains(expectedPattern);
                 if (!matched)
-                    reason = QString("%1 no cumple con la forma %2 [Literal]").arg(accumStr, expectedPattern);
+                    reason = QString("%1 does not match pattern %2 [Literal]").arg(accumStr, expectedPattern);
             }
 
             if (matched)
             {
-                emit log(logLineText(QString("✅ Correcto")));
+                emit log(logLineText(QString("✅ Correct")));
                 context[step.id + "_ok"] = "1";
                 if (!step.setVar.isEmpty())
                 {
@@ -374,7 +374,7 @@ private:
                 return true;
             }
 
-            emit log(logLineText(QString("⚠️ ERROR (timeout o no match) para: %1 (intento %2/%3), motivo: %4")
+            emit log(logLineText(QString("⚠️ ERROR (timeout or no match) for: %1 (attempt %2/%3), reason: %4")
                                      .arg(outCmd)
                                      .arg(attempt + 1)
                                      .arg(step.retries + 1)
@@ -383,7 +383,7 @@ private:
             attempt++;
             if (attempt <= step.retries)
             {
-                emit log(logLineText("⏳ Reintentando..."));
+                emit log(logLineText("⏳ Retrying..."));
                 QThread::msleep(500);
             }
         }
@@ -396,7 +396,7 @@ private:
     {
         if (pppProcess)
         {
-            emit log(logLineText("[!] pppd ya estaba en ejecución"));
+            emit log(logLineText("[!] pppd was already running"));
             return true;
         }
         QString port = cfg_port.startsWith("/dev/") ? cfg_port : "/dev/" + cfg_port;
@@ -449,12 +449,12 @@ private:
             emit log(logLineText(QString("[*] pppd finished (%1)").arg(code)));
             pppProcess->deleteLater();
             pppProcess = nullptr; });
-        emit log(logLineText(QString("Ejecutando: %1 %2").arg(pppdPath, args.join(' '))));
+        emit log(logLineText(QString("Executing: %1 %2").arg(pppdPath, args.join(' '))));
         pppProcess->start(pppdPath, args);
         bool started = pppProcess->waitForStarted(3000);
         if (!started)
         {
-            emit log(logLineText(QString("[!] No se pudo iniciar pppd (comprueba permisos). Error: %1").arg(pppProcess->errorString())));
+            emit log(logLineText(QString("[!] Could not start pppd (check permissions). Error: %1").arg(pppProcess->errorString())));
             delete pppProcess;
             pppProcess = nullptr;
             return false;
@@ -485,14 +485,14 @@ class StepEditorDialog : public QDialog
 public:
     StepEditorDialog(QWidget *parent = nullptr) : QDialog(parent)
     {
-        setWindowTitle("Editar Paso");
+        setWindowTitle("Edit Step");
         QVBoxLayout *v = new QVBoxLayout(this);
         QFormLayout *f = new QFormLayout();
         cmdEdit = new QLineEdit();
-        f->addRow("Comando (ej. ATZ):", cmdEdit);
+        f->addRow("Command (e.g. ATZ):", cmdEdit);
         expectedEdit = new QLineEdit();
-        f->addRow("Respuesta esperada (texto o regex):", expectedEdit);
-        regexBox = new QCheckBox("Interpretar como regex");
+        f->addRow("Expected response (text or regex):", expectedEdit);
+        regexBox = new QCheckBox("Interpret as regex");
         timeoutSpin = new QSpinBox();
         timeoutSpin->setRange(100, 120000);
         timeoutSpin->setValue(20000);
@@ -500,9 +500,9 @@ public:
         retriesSpin = new QSpinBox();
         retriesSpin->setRange(0, 10);
         retriesSpin->setValue(0);
-        f->addRow("Reintentos:", retriesSpin);
+        f->addRow("Retries:", retriesSpin);
         descEdit = new QLineEdit();
-        f->addRow("Descripción (opcional):", descEdit);
+        f->addRow("Description (optional):", descEdit);
         v->addLayout(f);
         v->addWidget(regexBox);
         QDialogButtonBox *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -553,7 +553,7 @@ public:
         QHBoxLayout *h = new QHBoxLayout(central);
 
         QVBoxLayout *left = new QVBoxLayout();
-        QGroupBox *cfgBox = new QGroupBox("Configuración");
+        QGroupBox *cfgBox = new QGroupBox("Configuration");
         QFormLayout *cfgForm = new QFormLayout();
         portEdit = new QLineEdit();
         baudEdit = new QLineEdit("115200");
@@ -561,29 +561,29 @@ public:
         userEdit = new QLineEdit();
         passEdit = new QLineEdit();
         passEdit->setEchoMode(QLineEdit::Password);
-        verboseCheck = new QCheckBox("Logging extendido");
-        cfgForm->addRow("Puerto (ej. cu.usbmodem101):", portEdit);
-        cfgForm->addRow("Velocidad (bps):", baudEdit);
+        verboseCheck = new QCheckBox("Extended logging");
+        cfgForm->addRow("Port (e.g. cu.usbmodem101):", portEdit);
+        cfgForm->addRow("Baudrate (bps):", baudEdit);
         cfgForm->addRow("APN:", apnEdit);
-        cfgForm->addRow("Usuario PPP:", userEdit);
-        cfgForm->addRow("Contraseña PPP:", passEdit);
+        cfgForm->addRow("PPP User:", userEdit);
+        cfgForm->addRow("PPP Password:", passEdit);
         cfgForm->addRow(verboseCheck);
         cfgBox->setLayout(cfgForm);
         left->addWidget(cfgBox);
 
-        QPushButton *autoBtn = new QPushButton("Autodetectar puerto /dev/cu.usbmodem*");
+        QPushButton *autoBtn = new QPushButton("Autodetect /dev/cu.usbmodem* port");
         connect(autoBtn, &QPushButton::clicked, this, &MainWindow::onAutodetect);
         left->addWidget(autoBtn);
 
-        QGroupBox *seqBox = new QGroupBox("Secuencia de comandos (editable)");
+        QGroupBox *seqBox = new QGroupBox("Command sequence (editable)");
         QVBoxLayout *seqV = new QVBoxLayout();
         seqList = new QListWidget();
         seqList->setSelectionMode(QAbstractItemView::SingleSelection);
         seqV->addWidget(seqList);
         QHBoxLayout *seqButtons = new QHBoxLayout();
-        QPushButton *addBtn = new QPushButton("Añadir");
-        QPushButton *editBtn = new QPushButton("Editar");
-        QPushButton *rmBtn = new QPushButton("Eliminar");
+        QPushButton *addBtn = new QPushButton("Add");
+        QPushButton *editBtn = new QPushButton("Edit");
+        QPushButton *rmBtn = new QPushButton("Remove");
         QPushButton *upBtn = new QPushButton("↑");
         QPushButton *downBtn = new QPushButton("↓");
         seqButtons->addWidget(addBtn);
@@ -596,8 +596,8 @@ public:
         left->addWidget(seqBox, 2);
 
         QHBoxLayout *runRow = new QHBoxLayout();
-        startBtn = new QPushButton("Iniciar diagnóstico");
-        stopBtn = new QPushButton("Detener diagnóstico");
+        startBtn = new QPushButton("Start diagnosis");
+        stopBtn = new QPushButton("Stop diagnosis");
         stopBtn->setEnabled(false);
         runRow->addWidget(startBtn);
         runRow->addWidget(stopBtn);
@@ -606,7 +606,7 @@ public:
         left->addStretch();
 
         QVBoxLayout *right = new QVBoxLayout();
-        QLabel *logLabel = new QLabel("Registro");
+        QLabel *logLabel = new QLabel("Log");
         logs = new QPlainTextEdit();
         logs->setReadOnly(true);
         right->addWidget(logLabel);
@@ -669,7 +669,7 @@ private slots:
 
     void onAutodetect()
     {
-        appendLog(logLineText(">> Autodetección de puertos..."));
+        appendLog(logLineText(">> Autodetecting ports..."));
         QString found;
         const auto infos = QSerialPortInfo::availablePorts();
         for (const QSerialPortInfo &pi : infos)
@@ -703,11 +703,11 @@ private slots:
         if (!found.isEmpty())
         {
             portEdit->setText(found);
-            appendLog(logLineText(QString("[+] Puerto detectado: %1").arg(found)));
+            appendLog(logLineText(QString("[+] Port detected: %1").arg(found)));
         }
         else
         {
-            appendLog(logLineText("[!] No se detectó puerto /dev/cu.usbmodem*"));
+            appendLog(logLineText("[!] No /dev/cu.usbmodem* port detected"));
         }
     }
 
@@ -774,7 +774,7 @@ private slots:
 
         if (port.isEmpty())
         {
-            QMessageBox::warning(this, "Puerto faltante", "Especifica un puerto serial o usa Autodetectar.");
+            QMessageBox::warning(this, "Missing port", "Specify a serial port or use Autodetect.");
             return;
         }
 
@@ -795,7 +795,7 @@ private slots:
 
     void onStop()
     {
-        appendLog(logLineText(">> Solicitud de detención..."));
+        appendLog(logLineText(">> Stop requested..."));
         QMetaObject::invokeMethod(controller, "stopSequence", Qt::QueuedConnection);
         startBtn->setEnabled(true);
         stopBtn->setEnabled(false);
@@ -803,7 +803,7 @@ private slots:
 
     void onFinished(bool success)
     {
-        appendLog(logLineText(QString(">>> Secuencia finalizada. Éxito: %1").arg(success ? "sí" : "no")));
+        appendLog(logLineText(QString(">>> Sequence finished. Success: %1").arg(success ? "yes" : "no")));
         startBtn->setEnabled(true);
         stopBtn->setEnabled(false);
     }
@@ -829,37 +829,37 @@ private:
     {
         seq.clear();
 
-        // ---------- Reset y chequeo básico ----------
-        seq.append({"reset", "ATZ", "OK", false, 1000, 0, "Reset del módem"});
-        seq.append({"id", "ATI", "OK", false, 1000, 0, "Identificación del módem"});
-        seq.append({"reg", "AT+CREG?", "+CREG:", false, 1000, 0, "Comprobando registro de red"});
+        // ---------- Reset and basic check ----------
+        seq.append({"reset", "ATZ", "OK", false, 1000, 0, "Modem reset"});
+        seq.append({"id", "ATI", "OK", false, 1000, 0, "Modem identification"});
+        seq.append({"reg", "AT+CREG?", "+CREG:", false, 1000, 0, "Checking network registration"});
 
-        // ---------- Estado GPRS ----------
+        // ---------- GPRS status ----------
         seq.append({"gprs_check", "AT+CGATT?", "\\+CGATT: (\\d)", true, 1000, 0,
-                    "Comprobando estado GPRS", "", "GPRS_ATTACHED", "1"});
+                    "Checking GPRS status", "", "GPRS_ATTACHED", "1"});
 
-        // Si no estaba adjuntado:
+        // If not attached:
         seq.append({"gprs_attach", "AT+CGATT=1", "OK", false, 1000, 0,
-                    "Adjuntando a GPRS", "GPRS_ATTACHED==0", "GPRS_ATTACHED", "1"});
+                    "Attaching to GPRS", "GPRS_ATTACHED==0", "GPRS_ATTACHED", "1"});
 
         seq.append({"wait_gprs", "SLEEP", "", false, 1000, 0,
-                    "Esperando registro GPRS (2s)", "GPRS_ATTACHED==1"});
+                    "Waiting for GPRS registration (2s)", "GPRS_ATTACHED==1"});
 
-        // ---------- Activación PDP context ----------
+        // ---------- PDP context activation ----------
         seq.append({"pdp_act", "AT+CGACT=1,1", "AT+CGACT=1,1", false, 1000, 0,
-                    "Activando contexto PDP 1", "GPRS_ATTACHED==1"});
+                    "Activating PDP context 1", "GPRS_ATTACHED==1"});
 
-        // ---------- Configuración APN ----------
+        // ---------- APN configuration ----------
         seq.append({"set_apn", "AT+CGDCONT=1,\"IP\",\"${APN}\"", "OK|ERROR", true, 1000, 0,
-                    "Configurando APN", "GPRS_ATTACHED==1"});
+                    "Configuring APN", "GPRS_ATTACHED==1"});
 
-        // ---------- Comprobación de IP ----------
+        // ---------- IP check ----------
         seq.append({"ip_check", "AT+CGPADDR=1", "+CGPADDR:", false, 1000, 0,
-                    "Obteniendo dirección IP asignada", "GPRS_ATTACHED==1"});
+                    "Getting assigned IP address", "GPRS_ATTACHED==1"});
 
-        // ---------- Marcado DUN ----------
+        // ---------- DUN dial ----------
         seq.append({"dial", "ATD*99#", "CONNECT", false, 1000, 0,
-                    "Marcando *99# para conexión DUN", "GPRS_ATTACHED==1"});
+                    "Dialing *99# for DUN connection", "GPRS_ATTACHED==1"});
     }
 
     void refreshSeqList()
