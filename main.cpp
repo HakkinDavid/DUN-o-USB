@@ -505,7 +505,7 @@ public:
         QVBoxLayout *v = new QVBoxLayout(this);
         QFormLayout *f = new QFormLayout();
         cmdEdit = new QLineEdit();
-        f->addRow("Command (e.g. ATZ):", cmdEdit);
+        f->addRow("Command:", cmdEdit);
         expectedEdit = new QLineEdit();
         f->addRow("Expected response (text or regex):", expectedEdit);
         regexBox = new QCheckBox("Interpret as regex");
@@ -578,7 +578,7 @@ public:
         passEdit = new QLineEdit();
         passEdit->setEchoMode(QLineEdit::Password);
         sudoAskpassEdit = new QLineEdit("/opt/homebrew/bin/ssh-askpass");
-        cfgForm->addRow("Port (e.g. cu.usbmodem101):", portEdit);
+        cfgForm->addRow("Port:", portEdit);
         cfgForm->addRow("Baudrate (bps):", baudEdit);
         cfgForm->addRow("APN:", apnEdit);
         cfgForm->addRow("PPP User:", userEdit);
@@ -928,6 +928,7 @@ int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
     MainWindow w;
+    QApplication::setWindowIcon(QIcon(":/dunousb.png"));
     w.show();
     return a.exec();
 }
