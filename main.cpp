@@ -1,15 +1,5 @@
-// main.cpp
-// DUN-o-USB — single-file Qt application
-// - Sequence editor (list of AT commands)
-// - Serial comms forwarded to UI
-// - Pattern matching per-step (regex or substring)
-// - Retry logic
-// - Starts pppd when CONNECT seen
-// - Logs every step reproducing script messages
 //
-// Requirements: Qt (Core, Widgets, SerialPort), run as root or ensure pppd privileges.
 //
-// Compile with your CMake / qmake as usual.
 
 #include <QScrollBar>
 #include <QApplication>
@@ -42,22 +32,20 @@
 #include <QMutexLocker>
 #include <functional>
 
-// ------------------------ CommandStep ------------------------
 struct CommandStep
 {
-    QString id;       // identificador opcional del paso
-    QString command;  // texto del comando (o palabra clave especial)
-    QString expected; // respuesta esperada
+    QString id;
+    QString command;
+    QString expected;
     bool useRegex = false;
     int timeoutMs = 20000;
     int retries = 0;
     QString description;
-    QString condition; // expresión booleana para ejecutar condicionalmente
-    QString setVar;    // nombre de variable a asignar si éxito
-    QString setValue;  // valor asignado
+    QString condition;
+    QString setVar;
+    QString setValue;
 };
 
-// Helper string formatting for log lines (mimic script)
 static QString timePrefix()
 {
     return QDateTime::currentDateTime().toString("HH:mm:ss");
@@ -67,8 +55,6 @@ static QString logLineText(const QString &s)
     return QString("[%1] %2").arg(timePrefix(), s);
 }
 
-// ------------------------ DUNController ------------------------
-// Runs in a worker thread; signals back to UI; controls serial + pppd
 class DUNController : public QObject
 {
     Q_OBJECT
@@ -94,7 +80,6 @@ public slots:
         cfg_pppPass = pppPass;
         cfg_verbose = verboseLogging;
     }
-    // Run the provided sequence; this call is synchronous w.r.t. worker thread
     void runSequence(const QList<CommandStep> &sequence)
     {
         emit log(logLineText("=== Diagnóstico DUN automático (inicio) ==="));
@@ -108,7 +93,6 @@ public slots:
             if (stopped)
                 break;
 
-            // Evaluar condición
             if (!evaluateCondition(step.condition))
             {
                 emit log(logLineText(QString("Saltando paso %1 (condición falsa: %2)")
@@ -161,7 +145,6 @@ signals:
     void finished(bool success);
 
 private:
-    // members
     QSerialPort *serial;
     QProcess *pppProcess = nullptr;
     QString lastBuffer;
@@ -194,14 +177,12 @@ private:
         return true;
     }
 
-    // Attempt to autodetect like script: send "AT" to /dev/cu.usbmodem* and wait for OK
     QString autodetectPort()
     {
         const auto infos = QSerialPortInfo::availablePorts();
         for (const QSerialPortInfo &pi : infos)
         {
             QString name = pi.portName();
-            // typical mac name like cu.usbmodem...
             if (!name.contains("usbmodem", Qt::CaseInsensitive))
                 continue;
             QSerialPort probe;
@@ -214,13 +195,11 @@ private:
             if (!probe.open(QIODevice::ReadWrite))
                 continue;
             probe.clear(QSerialPort::AllDirections);
-            // write AT and wait
             probe.write("AT\r");
             probe.flush();
             if (probe.waitForReadyRead(1500))
             {
                 QByteArray r = probe.readAll();
-                // read more if available
                 probe.waitForReadyRead(200);
                 r += probe.readAll();
                 if (r.contains("OK"))
@@ -240,11 +219,9 @@ private:
             return true;
 
         QString expr = cond;
-        // reemplazar variables del contexto
         for (auto it = context.constBegin(); it != context.constEnd(); ++it)
             expr.replace(it.key(), it.value(), Qt::CaseSensitive);
 
-        // expresiones simples: VAR==value, VAR!=value, !VAR, VAR
         auto evalSingle = [&](QString token) -> bool
         {
             token = token.trimmed();
@@ -268,7 +245,6 @@ private:
             return context.value(token.trimmed()) == "1";
         };
 
-        // Soporte para && y ||
         QStringList orParts = expr.split("||");
         for (QString orPart : orParts)
         {
@@ -282,17 +258,14 @@ private:
         return false;
     }
 
-    // Execute one step: send command, wait for expected (useRegex or substring), retries allowed, with variable substitution and improved logging/matching
     bool executeStep(const CommandStep &step)
     {
         lastBuffer.clear();
         QString reason;
         int attempt = 0;
 
-        // Helper for variable substitution in commands and patterns
         auto substituteVars = [&](QString text) -> QString
         {
-            // Look for ${VAR} and replace with context or config
             QRegularExpression re(R"(\$\{([A-Za-z0-9_]+)\})");
             QRegularExpressionMatchIterator i = re.globalMatch(text);
             while (i.hasNext())
@@ -300,7 +273,6 @@ private:
                 QRegularExpressionMatch m = i.next();
                 QString var = m.captured(1);
                 QString val;
-                // Prefer context, then config
                 if (context.contains(var))
                     val = context.value(var);
                 else if (var == "APN")
@@ -310,13 +282,12 @@ private:
                 else if (var == "PASS")
                     val = cfg_pppPass;
                 else
-                    val = ""; // unknown
+                    val = "";
                 text.replace(m.captured(0), val);
             }
             return text;
         };
 
-        // Manejo especial de sleep
         if (step.command.trimmed().toUpper() == "SLEEP")
         {
             emit log(logLineText(QString("⏱️ %1 (sleep %2 ms)").arg(step.description).arg(step.timeoutMs)));
@@ -329,12 +300,10 @@ private:
             bool isHostMessage = true;
             QString outCmd = substituteVars(step.command);
 
-            // Enviar al puerto
             QByteArray cmdBytes = (outCmd + "\r").toLocal8Bit();
             serial->write(cmdBytes);
             serial->flush();
 
-            // Temporizador de espera
             QElapsedTimer timer;
             timer.start();
             QByteArray accum;
@@ -347,7 +316,6 @@ private:
                     QByteArray chunk = serial->readAll();
                     accum += chunk;
 
-                    // Mostrar cada línea recibida con emoji 🛰️ (cruda)
                     QStringList lines = QString::fromLocal8Bit(chunk).split(QRegularExpression("[\r\n]"), Qt::KeepEmptyParts);
                     for (const QString &line : lines)
                     {
@@ -364,7 +332,6 @@ private:
             QString accumStr = QString::fromLocal8Bit(accum);
             lastBuffer = accumStr;
 
-            // Evaluación de match con sustitución en expected
             QString expectedPattern = substituteVars(step.expected);
             bool matched = false;
             QStringList captureGroups;
@@ -375,7 +342,6 @@ private:
                 matched = m.hasMatch();
                 if (!matched)
                     reason = QString("%1 no cumple con la forma %2 [RegularExpression]").arg(accumStr, expectedPattern);
-                // Captura todos los grupos nombrados y numéricos
                 if (matched)
                 {
                     for (int i = 1; i <= re.captureCount(); ++i)
@@ -389,12 +355,10 @@ private:
                     reason = QString("%1 no cumple con la forma %2 [Literal]").arg(accumStr, expectedPattern);
             }
 
-            // Registro y setVar
             if (matched)
             {
                 emit log(logLineText(QString("✅ Correcto")));
                 context[step.id + "_ok"] = "1";
-                // Guardar capturas si corresponde
                 if (!step.setVar.isEmpty())
                 {
                     if (step.useRegex && !captureGroups.isEmpty())
@@ -402,7 +366,6 @@ private:
                     else
                         context[step.setVar] = step.setValue.isEmpty() ? "1" : step.setValue;
                 }
-                // Registrar todas las capturas en el contexto como VAR_n
                 if (step.useRegex && !captureGroups.isEmpty())
                 {
                     for (int i = 0; i < captureGroups.size(); ++i)
@@ -411,7 +374,6 @@ private:
                 return true;
             }
 
-            // timeout o mismatch
             emit log(logLineText(QString("⚠️ ERROR (timeout o no match) para: %1 (intento %2/%3), motivo: %4")
                                      .arg(outCmd)
                                      .arg(attempt + 1)
@@ -430,7 +392,6 @@ private:
         return false;
     }
 
-    // Inicia pppd mostrando la salida en tiempo real y construyendo el comando con argumentos actuales
     bool startPppd()
     {
         if (pppProcess)
@@ -438,13 +399,11 @@ private:
             emit log(logLineText("[!] pppd ya estaba en ejecución"));
             return true;
         }
-        // Construir argumentos con sustitución de variables
         QString port = cfg_port.startsWith("/dev/") ? cfg_port : "/dev/" + cfg_port;
         QString baud = QString::number(cfg_baud);
         QString user = cfg_pppUser;
         QString pass = cfg_pppPass;
-        // pppd solo pasa usuario/clave si se usan opciones de autenticación, pero agreguemos si están configurados
-        QString pppdPath = "sudo"; // se ejecutará sudo
+        QString pppdPath = "sudo";
         QStringList args;
         args << "-A" << "pppd"
              << port
@@ -463,11 +422,9 @@ private:
             args << "password" << cfg_pppPass;
 
         pppProcess = new QProcess(this);
-        // Establecer variable de entorno SUDO_ASKPASS
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
         env.insert("SUDO_ASKPASS", "/opt/homebrew/bin/ssh-askpass");
         pppProcess->setProcessEnvironment(env);
-        // Volcado de salida en tiempo real, emoji 💾, sin archivos adicionales
         connect(pppProcess, &QProcess::readyReadStandardOutput, this, [=]()
                 {
             QByteArray out = pppProcess->readAllStandardOutput();
@@ -507,7 +464,6 @@ private:
 
     bool checkIfPpp0()
     {
-        // Run 'ifconfig ppp0' to check; simpler: run 'ifconfig' and search for ppp0
         QProcess p;
         p.start("ifconfig", QStringList() << "ppp0");
         p.waitForFinished(1500);
@@ -523,7 +479,6 @@ private:
     }
 };
 
-// ------------------------ Step editor dialog ------------------------
 class StepEditorDialog : public QDialog
 {
     Q_OBJECT
@@ -585,7 +540,6 @@ private:
     QLineEdit *descEdit;
 };
 
-// ------------------------ MainWindow ------------------------
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -598,9 +552,7 @@ public:
         QWidget *central = new QWidget(this);
         QHBoxLayout *h = new QHBoxLayout(central);
 
-        // left: controls & sequence editor
         QVBoxLayout *left = new QVBoxLayout();
-        // connection config group
         QGroupBox *cfgBox = new QGroupBox("Configuración");
         QFormLayout *cfgForm = new QFormLayout();
         portEdit = new QLineEdit();
@@ -619,12 +571,10 @@ public:
         cfgBox->setLayout(cfgForm);
         left->addWidget(cfgBox);
 
-        // autodetect button
         QPushButton *autoBtn = new QPushButton("Autodetectar puerto /dev/cu.usbmodem*");
         connect(autoBtn, &QPushButton::clicked, this, &MainWindow::onAutodetect);
         left->addWidget(autoBtn);
 
-        // sequence list and controls
         QGroupBox *seqBox = new QGroupBox("Secuencia de comandos (editable)");
         QVBoxLayout *seqV = new QVBoxLayout();
         seqList = new QListWidget();
@@ -645,7 +595,6 @@ public:
         seqBox->setLayout(seqV);
         left->addWidget(seqBox, 2);
 
-        // run/stop buttons
         QHBoxLayout *runRow = new QHBoxLayout();
         startBtn = new QPushButton("Iniciar diagnóstico");
         stopBtn = new QPushButton("Detener diagnóstico");
@@ -654,10 +603,8 @@ public:
         runRow->addWidget(stopBtn);
         left->addLayout(runRow);
 
-        // spacer
         left->addStretch();
 
-        // right: logs
         QVBoxLayout *right = new QVBoxLayout();
         QLabel *logLabel = new QLabel("Registro");
         logs = new QPlainTextEdit();
@@ -669,17 +616,14 @@ public:
         h->addLayout(right, 2);
         setCentralWidget(central);
 
-        // DUN controller + thread
         controller = new DUNController();
         workerThread = new QThread(this);
         controller->moveToThread(workerThread);
         connect(workerThread, &QThread::finished, controller, &QObject::deleteLater);
-        // forward logs to UI
         connect(controller, &DUNController::log, this, &MainWindow::appendLog);
         connect(controller, &DUNController::finished, this, &MainWindow::onFinished);
         workerThread->start();
 
-        // wire buttons
         connect(addBtn, &QPushButton::clicked, this, &MainWindow::onAddStep);
         connect(editBtn, &QPushButton::clicked, this, &MainWindow::onEditStep);
         connect(rmBtn, &QPushButton::clicked, this, &MainWindow::onRemoveStep);
@@ -688,11 +632,9 @@ public:
         connect(startBtn, &QPushButton::clicked, this, &MainWindow::onStart);
         connect(stopBtn, &QPushButton::clicked, this, &MainWindow::onStop);
 
-        // populate default sequence identical to script
         populateDefaultSequence();
         refreshSeqList();
 
-        // autofill first serial port name if available
         auto ports = QSerialPortInfo::availablePorts();
         for (const QSerialPortInfo &pi : ports)
         {
@@ -728,14 +670,12 @@ private slots:
     void onAutodetect()
     {
         appendLog(logLineText(">> Autodetección de puertos..."));
-        // simple detection like script
         QString found;
         const auto infos = QSerialPortInfo::availablePorts();
         for (const QSerialPortInfo &pi : infos)
         {
             if (pi.portName().contains("usbmodem"))
             {
-                // quick probe
                 QSerialPort probe;
                 probe.setPort(pi);
                 probe.setBaudRate(115200);
@@ -771,7 +711,6 @@ private slots:
         }
     }
 
-    // Sequence editors
     void onAddStep()
     {
         StepEditorDialog dlg(this);
@@ -824,7 +763,6 @@ private slots:
         }
     }
 
-    // Start/stop
     void onStart()
     {
         QString port = portEdit->text().trimmed();
@@ -840,7 +778,6 @@ private slots:
             return;
         }
 
-        // Configurar el controller
         QMetaObject::invokeMethod(controller, "configure",
                                   Qt::QueuedConnection,
                                   Q_ARG(QString, port),
@@ -872,7 +809,6 @@ private slots:
     }
 
 private:
-    // UI elements
     QLineEdit *portEdit;
     QLineEdit *baudEdit;
     QLineEdit *apnEdit;
@@ -884,11 +820,9 @@ private:
     QPushButton *startBtn;
     QPushButton *stopBtn;
 
-    // controller
     DUNController *controller;
     QThread *workerThread;
 
-    // sequence store
     QList<CommandStep> seq;
 
     void populateDefaultSequence()
@@ -942,7 +876,6 @@ private:
     }
 };
 
-// ------------------------ main ------------------------
 int main(int argc, char *argv[])
 {
     QApplication a(argc, argv);
