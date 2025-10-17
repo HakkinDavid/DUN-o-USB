@@ -896,35 +896,35 @@ private:
         seq.clear();
 
         // ---------- Reset y chequeo básico ----------
-        seq.append({"reset", "ATZ", "OK", false, 2000, 0, "Reset del módem"});
-        seq.append({"id", "ATI", "OK", false, 2000, 0, "Identificación del módem"});
-        seq.append({"reg", "AT+CREG?", "+CREG:", false, 3000, 0, "Comprobando registro de red"});
+        seq.append({"reset", "ATZ", "OK", false, 1000, 0, "Reset del módem"});
+        seq.append({"id", "ATI", "OK", false, 1000, 0, "Identificación del módem"});
+        seq.append({"reg", "AT+CREG?", "+CREG:", false, 1000, 0, "Comprobando registro de red"});
 
         // ---------- Estado GPRS ----------
-        seq.append({"gprs_check", "AT+CGATT?", "\\+CGATT: (\\d)", true, 3000, 0,
+        seq.append({"gprs_check", "AT+CGATT?", "\\+CGATT: (\\d)", true, 1000, 0,
                     "Comprobando estado GPRS", "", "GPRS_ATTACHED", "1"});
 
         // Si no estaba adjuntado:
-        seq.append({"gprs_attach", "AT+CGATT=1", "OK", false, 3000, 0,
+        seq.append({"gprs_attach", "AT+CGATT=1", "OK", false, 1000, 0,
                     "Adjuntando a GPRS", "GPRS_ATTACHED==0", "GPRS_ATTACHED", "1"});
 
-        seq.append({"wait_gprs", "SLEEP", "", false, 2000, 0,
+        seq.append({"wait_gprs", "SLEEP", "", false, 1000, 0,
                     "Esperando registro GPRS (2s)", "GPRS_ATTACHED==1"});
 
         // ---------- Activación PDP context ----------
-        seq.append({"pdp_act", "AT+CGACT=1,1", "AT+CGACT=1,1", false, 3000, 0,
+        seq.append({"pdp_act", "AT+CGACT=1,1", "AT+CGACT=1,1", false, 1000, 0,
                     "Activando contexto PDP 1", "GPRS_ATTACHED==1"});
 
         // ---------- Configuración APN ----------
-        seq.append({"set_apn", "AT+CGDCONT=1,\"IP\",\"${APN}\"", "OK|ERROR", true, 3000, 0,
+        seq.append({"set_apn", "AT+CGDCONT=1,\"IP\",\"${APN}\"", "OK|ERROR", true, 1000, 0,
                     "Configurando APN", "GPRS_ATTACHED==1"});
 
         // ---------- Comprobación de IP ----------
-        seq.append({"ip_check", "AT+CGPADDR=1", "+CGPADDR:", false, 3000, 0,
+        seq.append({"ip_check", "AT+CGPADDR=1", "+CGPADDR:", false, 1000, 0,
                     "Obteniendo dirección IP asignada", "GPRS_ATTACHED==1"});
 
         // ---------- Marcado DUN ----------
-        seq.append({"dial", "ATD*99#", "CONNECT", false, 15000, 0,
+        seq.append({"dial", "ATD*99#", "CONNECT", false, 1000, 0,
                     "Marcando *99# para conexión DUN", "GPRS_ATTACHED==1"});
     }
 
