@@ -69,7 +69,7 @@ public:
 
 public slots:
     void configure(const QString &portName, int baud,
-                   const QString &apn, const QString &pppUser, const QString &pppPass, const QString &sudoAskPass)
+                   const QString &apn, const QString &pppUser, const QString &pppPass, const QString &sudoAskPass, const QProcessEnvironment &sudoEnv)
     {
         QMutexLocker lk(&cfgMutex);
         cfg_port = portName;
@@ -78,6 +78,7 @@ public slots:
         cfg_pppUser = pppUser;
         cfg_pppPass = pppPass;
         cfg_sudoAskPass = sudoAskPass;
+        cfg_sudoEnv = sudoEnv;
     }
     void runSequence(const QList<CommandStep> &sequence)
     {
@@ -139,6 +140,24 @@ public slots:
         }
     }
 
+    void stopOnlyPppd()
+    {
+        // Stop only the PPP daemon if running
+        if (pppProcess)
+        {
+            emit log(logLineText("[*] Stopping PPP daemon (user request)..."));
+            pppProcess->kill();
+            pppProcess->waitForFinished(3000);
+            delete pppProcess;
+            pppProcess = nullptr;
+            emit log(logLineText("[*] pppd stopped (stopOnlyPppd)."));
+        }
+        else
+        {
+            emit log(logLineText("[*] No PPP daemon running."));
+        }
+    }
+
 signals:
     void log(const QString &txt);
     void finished(bool success);
@@ -154,6 +173,7 @@ private:
     QString cfg_pppUser;
     QString cfg_pppPass;
     QString cfg_sudoAskPass;
+    QProcessEnvironment cfg_sudoEnv;
     bool stopped = false;
     QMap<QString, QString> context;
 
@@ -404,7 +424,7 @@ private:
         QString pass = cfg_pppPass;
         QString pppdPath = "sudo";
         QStringList args;
-        args << "-A" << "pppd"
+        args << "-A" << "/usr/sbin/pppd"
              << port
              << QString::number(cfg_baud)
              << "noauth"
@@ -421,9 +441,7 @@ private:
             args << "password" << cfg_pppPass;
 
         pppProcess = new QProcess(this);
-        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert("SUDO_ASKPASS", cfg_sudoAskPass);
-        pppProcess->setProcessEnvironment(env);
+        pppProcess->setProcessEnvironment(cfg_sudoEnv);
         connect(pppProcess, &QProcess::readyReadStandardOutput, this, [=]()
                 {
             QByteArray out = pppProcess->readAllStandardOutput();
@@ -600,6 +618,13 @@ public:
         stopBtn->setEnabled(false);
         runRow->addWidget(startBtn);
         runRow->addWidget(stopBtn);
+
+        // Add new Stop PPP daemon button
+        stopPppBtn = new QPushButton("Stop PPP daemon");
+        stopPppBtn->setEnabled(true);
+        runRow->addWidget(stopPppBtn);
+        connect(stopPppBtn, &QPushButton::clicked, this, &MainWindow::onStopPppd);
+
         left->addLayout(runRow);
 
         left->addStretch();
@@ -777,6 +802,23 @@ private slots:
             return;
         }
 
+        {
+            QProcess sudoCheck;
+            sudoEnv.insert("SUDO_ASKPASS", sudoAskPass);
+            sudoCheck.setProcessEnvironment(sudoEnv);
+            sudoCheck.start("sudo", QStringList() << "-A" << "/bin/echo" << "Permission granted.");
+            bool finished = sudoCheck.waitForFinished(5000);
+            QByteArray output = sudoCheck.readAllStandardOutput();
+            QByteArray error = sudoCheck.readAllStandardError();
+            if (!finished || !output.contains("Permission granted."))
+            {
+                QMessageBox::critical(this, "Sudo failed",
+                                      QString("Could not obtain sudo permission.\nOutput: %1\nError: %2")
+                                          .arg(QString::fromLocal8Bit(output), QString::fromLocal8Bit(error)));
+                return;
+            }
+        }
+
         QMetaObject::invokeMethod(controller, "configure",
                                   Qt::QueuedConnection,
                                   Q_ARG(QString, port),
@@ -784,7 +826,8 @@ private slots:
                                   Q_ARG(QString, apn),
                                   Q_ARG(QString, user),
                                   Q_ARG(QString, pass),
-                                  Q_ARG(QString, sudoAskPass));
+                                  Q_ARG(QString, sudoAskPass),
+                                  Q_ARG(QProcessEnvironment, sudoEnv));
 
         startBtn->setEnabled(false);
         stopBtn->setEnabled(true);
@@ -807,6 +850,31 @@ private slots:
         stopBtn->setEnabled(false);
     }
 
+    void onStopPppd()
+    {
+        // Only stop PPP daemon, not the diagnosis sequence
+        appendLog(logLineText(">> Stop PPP daemon requested..."));
+        // Use queued connection to safely interact with controller in its thread
+        QMetaObject::invokeMethod(this, [this]()
+                                  {
+            if (controller) {
+                // We need to access pppProcess only, not stop the whole sequence
+                // So, we implement a lambda that checks and stops pppProcess if running
+                // This code must run in the controller's thread
+                QMetaObject::invokeMethod(controller, [this]() {
+                    DUNController *ctrl = controller;
+                    // Access pppProcess via controller pointer
+                    // We need to use QObject::findChild or make pppProcess accessible
+                    // Instead, let's add a method to safely stop only PPP process
+                    // For now, try dynamic_cast and static_cast
+                    // But since pppProcess is private, we need a public slot in DUNController
+                    // So, we will add a public slot stopOnlyPppd() in DUNController and call it here
+                }, Qt::QueuedConnection);
+            } }, Qt::QueuedConnection);
+        // Actually, we must expose a slot in DUNController, so see below for declaration and connection
+        QMetaObject::invokeMethod(controller, "stopOnlyPppd", Qt::QueuedConnection);
+    }
+
 private:
     QLineEdit *portEdit;
     QLineEdit *baudEdit;
@@ -818,6 +886,8 @@ private:
     QPlainTextEdit *logs;
     QPushButton *startBtn;
     QPushButton *stopBtn;
+    QPushButton *stopPppBtn;
+    QProcessEnvironment sudoEnv;
 
     DUNController *controller;
     QThread *workerThread;
@@ -831,29 +901,29 @@ private:
         // ---------- Reset and basic check ----------
         seq.append({"reset", "ATZ", "OK", false, 1000, 0, "Modem reset"});
         seq.append({"id", "ATI", "OK", false, 1000, 0, "Modem identification"});
-        seq.append({"reg", "AT+CREG?", "+CREG:", false, 1000, 0, "Checking network registration"});
+        seq.append({"reg", "AT+CREG?", "+CREG:", false, 2000, 0, "Checking network registration"});
 
         // ---------- GPRS status ----------
-        seq.append({"gprs_check", "AT+CGATT?", "\\+CGATT: (\\d)", true, 1000, 0,
+        seq.append({"gprs_check", "AT+CGATT?", "\\+CGATT: (\\d)", true, 2000, 0,
                     "Checking GPRS status", "", "GPRS_ATTACHED", "1"});
 
         // If not attached:
-        seq.append({"gprs_attach", "AT+CGATT=1", "OK", false, 1000, 0,
+        seq.append({"gprs_attach", "AT+CGATT=1", "OK", false, 2000, 0,
                     "Attaching to GPRS", "GPRS_ATTACHED==0", "GPRS_ATTACHED", "1"});
 
-        seq.append({"wait_gprs", "SLEEP", "", false, 1000, 0,
+        seq.append({"wait_gprs", "SLEEP", "", false, 2000, 0,
                     "Waiting for GPRS registration (2s)", "GPRS_ATTACHED==1"});
 
         // ---------- PDP context activation ----------
-        seq.append({"pdp_act", "AT+CGACT=1,1", "AT+CGACT=1,1", false, 1000, 0,
+        seq.append({"pdp_act", "AT+CGACT=1,1", "AT+CGACT=1,1", false, 2000, 0,
                     "Activating PDP context 1", "GPRS_ATTACHED==1"});
 
         // ---------- APN configuration ----------
-        seq.append({"set_apn", "AT+CGDCONT=1,\"IP\",\"${APN}\"", "OK|ERROR", true, 1000, 0,
+        seq.append({"set_apn", "AT+CGDCONT=1,\"IP\",\"${APN}\"", "OK|ERROR", true, 2000, 0,
                     "Configuring APN", "GPRS_ATTACHED==1"});
 
         // ---------- IP check ----------
-        seq.append({"ip_check", "AT+CGPADDR=1", "+CGPADDR:", false, 1000, 0,
+        seq.append({"ip_check", "AT+CGPADDR=1", "+CGPADDR:", false, 2000, 0,
                     "Getting assigned IP address", "GPRS_ATTACHED==1"});
 
         // ---------- DUN dial ----------
