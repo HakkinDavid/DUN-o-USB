@@ -546,7 +546,7 @@ class MainWindow : public QMainWindow
 public:
     MainWindow(QWidget *parent = nullptr) : QMainWindow(parent)
     {
-        setWindowTitle("Dial Up Networking over USB");
+        setWindowTitle("Dial Up Networking over Universal Serial Bus (DUNoUSB)");
         resize(1100, 700);
 
         QWidget *central = new QWidget(this);

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(DUN-o-USB VERSION 0.1 LANGUAGES CXX)
+project(DUNoUSB VERSION 0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,14 +12,14 @@ find_package(Qt6 REQUIRED COMPONENTS SerialPort)
 
 qt_standard_project_setup()
 
-qt_add_executable(DUN-o-USB
+qt_add_executable(DUNoUSB
     main.cpp
 )
 
-target_link_libraries(DUN-o-USB PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
-target_link_libraries(DUN-o-USB PRIVATE Qt${QT_VERSION_MAJOR}::SerialPort)
+target_link_libraries(DUNoUSB PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+target_link_libraries(DUNoUSB PRIVATE Qt${QT_VERSION_MAJOR}::SerialPort)
 
-set_target_properties(DUN-o-USB PROPERTIES
+set_target_properties(DUNoUSB PROPERTIES
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
     MACOSX_BUNDLE TRUE
@@ -31,7 +31,7 @@ include_directories(
     ${Qt6_root}/${Qt6_version}/${Qt6_platform}/include
     ${Qt6_root}/${Qt6_version}/${Qt6_platform}/lib
 )
-install(TARGETS DUN-o-USB
+install(TARGETS DUNoUSB
     BUNDLE DESTINATION .
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
