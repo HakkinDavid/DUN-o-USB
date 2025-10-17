@@ -82,7 +82,7 @@ public slots:
     }
     void runSequence(const QList<CommandStep> &sequence)
     {
-        emit log(logLineText("=== Automatic DUN diagnosis (start) ==="));
+        emit log(logLineText("=== Start of Automatic Dial Up ==="));
         context.clear();
 
         if (!prepareSerial())
@@ -114,10 +114,10 @@ public slots:
             }
         }
 
-        emit log(logLineText("=== End of DUN diagnosis ==="));
-        emit log(logLineText("=== Starting PPP daemon ==="));
+        emit log(logLineText("=== End of Automatic Dial Up ==="));
+        emit log(logLineText("=== Starting Point-to-Point-Protocol daemon ==="));
         startPppd();
-        emit log(logLineText("=== Terminating PPP daemon ==="));
+        emit log(logLineText("=== Terminating Point-to-Point-Protocol daemon ==="));
         serial->close();
         emit finished(true);
     }
@@ -142,7 +142,6 @@ public slots:
 
     void stopOnlyPppd()
     {
-        // Stop only the PPP daemon if running
         if (pppProcess)
         {
             emit log(logLineText("[*] Stopping PPP daemon (user request)..."));
@@ -613,13 +612,12 @@ public:
         left->addWidget(seqBox, 2);
 
         QHBoxLayout *runRow = new QHBoxLayout();
-        startBtn = new QPushButton("Start diagnosis");
-        stopBtn = new QPushButton("Stop diagnosis");
+        startBtn = new QPushButton("Dial up 📶");
+        stopBtn = new QPushButton("Hang up ☎️");
         stopBtn->setEnabled(false);
         runRow->addWidget(startBtn);
         runRow->addWidget(stopBtn);
 
-        // Add new Stop PPP daemon button
         stopPppBtn = new QPushButton("Stop PPP daemon");
         stopPppBtn->setEnabled(true);
         runRow->addWidget(stopPppBtn);
@@ -852,26 +850,14 @@ private slots:
 
     void onStopPppd()
     {
-        // Only stop PPP daemon, not the diagnosis sequence
         appendLog(logLineText(">> Stop PPP daemon requested..."));
-        // Use queued connection to safely interact with controller in its thread
         QMetaObject::invokeMethod(this, [this]()
                                   {
             if (controller) {
-                // We need to access pppProcess only, not stop the whole sequence
-                // So, we implement a lambda that checks and stops pppProcess if running
-                // This code must run in the controller's thread
-                QMetaObject::invokeMethod(controller, [this]() {
+                                                                QMetaObject::invokeMethod(controller, [this]() {
                     DUNController *ctrl = controller;
-                    // Access pppProcess via controller pointer
-                    // We need to use QObject::findChild or make pppProcess accessible
-                    // Instead, let's add a method to safely stop only PPP process
-                    // For now, try dynamic_cast and static_cast
-                    // But since pppProcess is private, we need a public slot in DUNController
-                    // So, we will add a public slot stopOnlyPppd() in DUNController and call it here
-                }, Qt::QueuedConnection);
+                                                                                                                                        }, Qt::QueuedConnection);
             } }, Qt::QueuedConnection);
-        // Actually, we must expose a slot in DUNController, so see below for declaration and connection
         QMetaObject::invokeMethod(controller, "stopOnlyPppd", Qt::QueuedConnection);
     }
 
@@ -898,35 +884,28 @@ private:
     {
         seq.clear();
 
-        // ---------- Reset and basic check ----------
-        seq.append({"reset", "ATZ", "OK", false, 1000, 0, "Modem reset"});
+        seq.append({"reset", "ATZ", "OK", false, 2000, 0, "Modem reset"});
         seq.append({"id", "ATI", "OK", false, 1000, 0, "Modem identification"});
         seq.append({"reg", "AT+CREG?", "+CREG:", false, 2000, 0, "Checking network registration"});
 
-        // ---------- GPRS status ----------
         seq.append({"gprs_check", "AT+CGATT?", "\\+CGATT: (\\d)", true, 2000, 0,
                     "Checking GPRS status", "", "GPRS_ATTACHED", "1"});
 
-        // If not attached:
         seq.append({"gprs_attach", "AT+CGATT=1", "OK", false, 2000, 0,
                     "Attaching to GPRS", "GPRS_ATTACHED==0", "GPRS_ATTACHED", "1"});
 
         seq.append({"wait_gprs", "SLEEP", "", false, 2000, 0,
                     "Waiting for GPRS registration (2s)", "GPRS_ATTACHED==1"});
 
-        // ---------- PDP context activation ----------
         seq.append({"pdp_act", "AT+CGACT=1,1", "AT+CGACT=1,1", false, 2000, 0,
                     "Activating PDP context 1", "GPRS_ATTACHED==1"});
 
-        // ---------- APN configuration ----------
         seq.append({"set_apn", "AT+CGDCONT=1,\"IP\",\"${APN}\"", "OK|ERROR", true, 2000, 0,
                     "Configuring APN", "GPRS_ATTACHED==1"});
 
-        // ---------- IP check ----------
         seq.append({"ip_check", "AT+CGPADDR=1", "+CGPADDR:", false, 2000, 0,
                     "Getting assigned IP address", "GPRS_ATTACHED==1"});
 
-        // ---------- DUN dial ----------
         seq.append({"dial", "ATD*99#", "CONNECT", false, 1000, 0,
                     "Dialing *99# for DUN connection", "GPRS_ATTACHED==1"});
     }
