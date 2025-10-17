@@ -282,15 +282,42 @@ private:
         return false;
     }
 
-    // Execute one step: send command, wait for expected (useRegex or substring), retries allowed
+    // Execute one step: send command, wait for expected (useRegex or substring), retries allowed, with variable substitution and improved logging/matching
     bool executeStep(const CommandStep &step)
     {
         lastBuffer.clear();
         QString reason;
         int attempt = 0;
 
+        // Helper for variable substitution in commands and patterns
+        auto substituteVars = [&](QString text) -> QString
+        {
+            // Look for ${VAR} and replace with context or config
+            QRegularExpression re(R"(\$\{([A-Za-z0-9_]+)\})");
+            QRegularExpressionMatchIterator i = re.globalMatch(text);
+            while (i.hasNext())
+            {
+                QRegularExpressionMatch m = i.next();
+                QString var = m.captured(1);
+                QString val;
+                // Prefer context, then config
+                if (context.contains(var))
+                    val = context.value(var);
+                else if (var == "APN")
+                    val = cfg_apn;
+                else if (var == "USER")
+                    val = cfg_pppUser;
+                else if (var == "PASS")
+                    val = cfg_pppPass;
+                else
+                    val = ""; // unknown
+                text.replace(m.captured(0), val);
+            }
+            return text;
+        };
+
         // Manejo especial de sleep
-        if (step.command.toUpper() == "SLEEP")
+        if (step.command.trimmed().toUpper() == "SLEEP")
         {
             emit log(logLineText(QString("⏱️ %1 (sleep %2 ms)").arg(step.description).arg(step.timeoutMs)));
             QThread::msleep(step.timeoutMs);
@@ -299,9 +326,8 @@ private:
 
         while (attempt <= step.retries && !stopped)
         {
-            // Log del comando enviado con emoji 💻
-            QString outCmd = step.command;
-            emit log(logLineText(QString("💻 AT> %1").arg(outCmd)));
+            bool isHostMessage = true;
+            QString outCmd = substituteVars(step.command);
 
             // Enviar al puerto
             QByteArray cmdBytes = (outCmd + "\r").toLocal8Bit();
@@ -312,6 +338,7 @@ private:
             QElapsedTimer timer;
             timer.start();
             QByteArray accum;
+            QStringList allLines;
 
             while (timer.elapsed() < step.timeoutMs && !stopped)
             {
@@ -320,50 +347,73 @@ private:
                     QByteArray chunk = serial->readAll();
                     accum += chunk;
 
-                    // Mostrar cada línea recibida con emoji 🛰️
-                    QStringList lines = QString::fromLocal8Bit(chunk).split(QRegularExpression("[\r\n]"), Qt::SkipEmptyParts);
+                    // Mostrar cada línea recibida con emoji 🛰️ (cruda)
+                    QStringList lines = QString::fromLocal8Bit(chunk).split(QRegularExpression("[\r\n]"), Qt::KeepEmptyParts);
                     for (const QString &line : lines)
-                        emit log(logLineText(QString("🛰️ %1").arg(line.trimmed())));
+                    {
+                        if (!line.isEmpty())
+                        {
+                            emit log(logLineText(QString("%1: %2").arg(isHostMessage ? QString("💻") : QString("🛰️")).arg(line)));
+                            allLines << line;
+                            isHostMessage = !isHostMessage;
+                        }
+                    }
                 }
             }
 
             QString accumStr = QString::fromLocal8Bit(accum);
             lastBuffer = accumStr;
 
-            // Evaluación de match
+            // Evaluación de match con sustitución en expected
+            QString expectedPattern = substituteVars(step.expected);
             bool matched = false;
+            QStringList captureGroups;
             if (step.useRegex)
             {
-                QRegularExpression re(step.expected);
+                QRegularExpression re(expectedPattern);
                 QRegularExpressionMatch m = re.match(accumStr);
                 matched = m.hasMatch();
-
                 if (!matched)
-                    reason = QString("%1 no cumple con la forma %2 [RegularExpression]").arg(accumStr).arg(QString(step.expected));
-
-                // Captura genérica de primer grupo al contexto
-                if (matched && !step.setVar.isEmpty() && !m.captured(1).isEmpty())
-                    context[step.setVar] = m.captured(1);
+                    reason = QString("%1 no cumple con la forma %2 [RegularExpression]").arg(accumStr, expectedPattern);
+                // Captura todos los grupos nombrados y numéricos
+                if (matched)
+                {
+                    for (int i = 1; i <= re.captureCount(); ++i)
+                        captureGroups << m.captured(i);
+                }
             }
             else
             {
-                matched = accumStr.contains(step.expected);
+                matched = accumStr.contains(expectedPattern);
                 if (!matched)
-                    reason = QString("%1 no cumple con la forma %2 [Literal]").arg(accumStr).arg(QString(step.expected));
-                if (matched && !step.setVar.isEmpty())
-                    context[step.setVar] = step.setValue.isEmpty() ? "1" : step.setValue;
+                    reason = QString("%1 no cumple con la forma %2 [Literal]").arg(accumStr, expectedPattern);
             }
 
+            // Registro y setVar
             if (matched)
             {
-                emit log(logLineText(QString("✅ OK -> %1").arg(step.command)));
+                emit log(logLineText(QString("✅ Correcto").arg(outCmd)));
                 context[step.id + "_ok"] = "1";
+                // Guardar capturas si corresponde
+                if (!step.setVar.isEmpty())
+                {
+                    if (step.useRegex && !captureGroups.isEmpty())
+                        context[step.setVar] = captureGroups.value(0);
+                    else
+                        context[step.setVar] = step.setValue.isEmpty() ? "1" : step.setValue;
+                }
+                // Registrar todas las capturas en el contexto como VAR_n
+                if (step.useRegex && !captureGroups.isEmpty())
+                {
+                    for (int i = 0; i < captureGroups.size(); ++i)
+                        context[QString("%1_%2").arg(step.setVar.isEmpty() ? "CAP" : step.setVar).arg(i + 1)] = captureGroups.at(i);
+                }
                 return true;
             }
 
             // timeout o mismatch
             emit log(logLineText(QString("⚠️ ERROR (timeout o no match) para: %1 (intento %2/%3), motivo: %4")
-                                     .arg(step.command)
+                                     .arg(outCmd)
                                      .arg(attempt + 1)
                                      .arg(step.retries + 1)
                                      .arg(reason)));
@@ -380,37 +430,64 @@ private:
         return false;
     }
 
+    // Inicia pppd mostrando la salida en tiempo real y construyendo el comando con argumentos actuales
     bool startPppd()
     {
-        // Build pppd command similar to script:
-        // sudo pppd <port> <baud> noauth nodefaultroute usepeerdns persist debug dump nodetach logfd 2
-        // On mac paths might differ; user may run app with privileges.
         if (pppProcess)
         {
             emit log(logLineText("[!] pppd ya estaba en ejecución"));
             return true;
         }
+        // Construir argumentos con sustitución de variables
+        QString port = cfg_port.startsWith("/dev/") ? cfg_port : "/dev/" + cfg_port;
+        QString baud = QString::number(cfg_baud);
+        QString user = cfg_pppUser;
+        QString pass = cfg_pppPass;
+        // pppd solo pasa usuario/clave si se usan opciones de autenticación, pero agreguemos si están configurados
         QStringList args;
-        // pass the serial device and baud as positional args; pppd on mac sometimes expects /dev/cu.* and speed
-        args << cfg_port << QString::number(cfg_baud)
-             << "noauth" << "nodefaultroute" << "usepeerdns" << "persist" << "debug" << "dump" << "nodetach" << "logfd" << "2";
+        args
+            << "noauth"
+            << "nodefaultroute"
+            << "usepeerdns"
+            << "persist"
+            << "debug"
+            << "dump"
+            << "nodetach"
+            << "logfd" << "2"
+            << port
+            << baud;
+        if (!user.isEmpty())
+            args << "user" << user;
+        if (!pass.isEmpty())
+            args << "password" << pass;
+
         pppProcess = new QProcess(this);
+        // Volcado de salida en tiempo real, emoji 💾, sin archivos adicionales
         connect(pppProcess, &QProcess::readyReadStandardOutput, this, [=]()
                 {
             QByteArray out = pppProcess->readAllStandardOutput();
-            if (!out.isEmpty()) emit log(logLineText(QString::fromLocal8Bit(out))); });
+            if (!out.isEmpty())
+            {
+                QStringList lines = QString::fromLocal8Bit(out).split(QRegularExpression("[\r\n]"), Qt::SkipEmptyParts);
+                for (const QString &line : lines)
+                    emit log(logLineText(QString("💾 %1").arg(line)));
+            } });
         connect(pppProcess, &QProcess::readyReadStandardError, this, [=]()
                 {
             QByteArray out = pppProcess->readAllStandardError();
-            if (!out.isEmpty()) emit log(logLineText(QString::fromLocal8Bit(out))); });
+            if (!out.isEmpty())
+            {
+                QStringList lines = QString::fromLocal8Bit(out).split(QRegularExpression("[\r\n]"), Qt::SkipEmptyParts);
+                for (const QString &line : lines)
+                    emit log(logLineText(QString("💾 %1").arg(line)));
+            } });
         connect(pppProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this, [=](int code, QProcess::ExitStatus st)
                 {
             Q_UNUSED(st);
             emit log(logLineText(QString("[*] pppd finished (%1)").arg(code)));
             pppProcess->deleteLater();
             pppProcess = nullptr; });
-        // try to start pppd directly; if permission denied, user must run app as root or supply sudo externally
-        QString pppdPath = "pppd"; // rely on PATH; adjust if needed (e.g. /usr/sbin/pppd)
+        QString pppdPath = "pppd";
         emit log(logLineText(QString("Ejecutando: %1 %2").arg(pppdPath, args.join(' '))));
         pppProcess->start(pppdPath, args);
         bool started = pppProcess->waitForStarted(3000);
