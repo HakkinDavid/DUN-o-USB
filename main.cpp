@@ -392,7 +392,7 @@ private:
             // Registro y setVar
             if (matched)
             {
-                emit log(logLineText(QString("✅ Correcto").arg(outCmd)));
+                emit log(logLineText(QString("✅ Correcto")));
                 context[step.id + "_ok"] = "1";
                 // Guardar capturas si corresponde
                 if (!step.setVar.isEmpty())
@@ -444,24 +444,29 @@ private:
         QString user = cfg_pppUser;
         QString pass = cfg_pppPass;
         // pppd solo pasa usuario/clave si se usan opciones de autenticación, pero agreguemos si están configurados
+        QString pppdPath = "sudo"; // se ejecutará sudo
         QStringList args;
-        args
-            << "noauth"
-            << "nodefaultroute"
-            << "usepeerdns"
-            << "persist"
-            << "debug"
-            << "dump"
-            << "nodetach"
-            << "logfd" << "2"
-            << port
-            << baud;
-        if (!user.isEmpty())
-            args << "user" << user;
-        if (!pass.isEmpty())
-            args << "password" << pass;
+        args << "-A" << "pppd"
+             << port
+             << QString::number(cfg_baud)
+             << "noauth"
+             << "nodefaultroute"
+             << "usepeerdns"
+             << "persist"
+             << "debug"
+             << "dump"
+             << "nodetach"
+             << "logfd" << "2";
+        if (!cfg_pppUser.isEmpty())
+            args << "user" << cfg_pppUser;
+        if (!cfg_pppPass.isEmpty())
+            args << "password" << cfg_pppPass;
 
         pppProcess = new QProcess(this);
+        // Establecer variable de entorno SUDO_ASKPASS
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert("SUDO_ASKPASS", "/opt/homebrew/bin/ssh-askpass");
+        pppProcess->setProcessEnvironment(env);
         // Volcado de salida en tiempo real, emoji 💾, sin archivos adicionales
         connect(pppProcess, &QProcess::readyReadStandardOutput, this, [=]()
                 {
@@ -487,7 +492,6 @@ private:
             emit log(logLineText(QString("[*] pppd finished (%1)").arg(code)));
             pppProcess->deleteLater();
             pppProcess = nullptr; });
-        QString pppdPath = "pppd";
         emit log(logLineText(QString("Ejecutando: %1 %2").arg(pppdPath, args.join(' '))));
         pppProcess->start(pppdPath, args);
         bool started = pppProcess->waitForStarted(3000);
@@ -655,7 +659,7 @@ public:
 
         // right: logs
         QVBoxLayout *right = new QVBoxLayout();
-        QLabel *logLabel = new QLabel("Registro (salida nativa, idéntica al script):");
+        QLabel *logLabel = new QLabel("Registro");
         logs = new QPlainTextEdit();
         logs->setReadOnly(true);
         right->addWidget(logLabel);
@@ -823,7 +827,6 @@ private slots:
     // Start/stop
     void onStart()
     {
-        // read config into controller
         QString port = portEdit->text().trimmed();
         int baud = baudEdit->text().toInt();
         QString apn = apnEdit->text().trimmed();
@@ -836,8 +839,8 @@ private slots:
             QMessageBox::warning(this, "Puerto faltante", "Especifica un puerto serial o usa Autodetectar.");
             return;
         }
-        appendLog(logLineText(">> Iniciando secuencia..."));
-        // prepare controller config
+
+        // Configurar el controller
         QMetaObject::invokeMethod(controller, "configure",
                                   Qt::QueuedConnection,
                                   Q_ARG(QString, port),
@@ -847,11 +850,9 @@ private slots:
                                   Q_ARG(QString, pass),
                                   Q_ARG(bool, verbose));
 
-        // disable UI controls that should not change
         startBtn->setEnabled(false);
         stopBtn->setEnabled(true);
 
-        // Launch runSequence in worker thread via queued call
         QMetaObject::invokeMethod(controller, "runSequence", Qt::QueuedConnection, Q_ARG(QList<CommandStep>, seq));
     }
 
