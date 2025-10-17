@@ -69,8 +69,7 @@ public:
 
 public slots:
     void configure(const QString &portName, int baud,
-                   const QString &apn, const QString &pppUser, const QString &pppPass,
-                   bool verboseLogging)
+                   const QString &apn, const QString &pppUser, const QString &pppPass, const QString &sudoAskPass)
     {
         QMutexLocker lk(&cfgMutex);
         cfg_port = portName;
@@ -78,7 +77,7 @@ public slots:
         cfg_apn = apn;
         cfg_pppUser = pppUser;
         cfg_pppPass = pppPass;
-        cfg_verbose = verboseLogging;
+        cfg_sudoAskPass = sudoAskPass;
     }
     void runSequence(const QList<CommandStep> &sequence)
     {
@@ -154,7 +153,7 @@ private:
     QString cfg_apn;
     QString cfg_pppUser;
     QString cfg_pppPass;
-    bool cfg_verbose = false;
+    QString cfg_sudoAskPass;
     bool stopped = false;
     QMap<QString, QString> context;
 
@@ -423,7 +422,7 @@ private:
 
         pppProcess = new QProcess(this);
         QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-        env.insert("SUDO_ASKPASS", "/opt/homebrew/bin/ssh-askpass");
+        env.insert("SUDO_ASKPASS", cfg_sudoAskPass);
         pppProcess->setProcessEnvironment(env);
         connect(pppProcess, &QProcess::readyReadStandardOutput, this, [=]()
                 {
@@ -561,13 +560,13 @@ public:
         userEdit = new QLineEdit();
         passEdit = new QLineEdit();
         passEdit->setEchoMode(QLineEdit::Password);
-        verboseCheck = new QCheckBox("Extended logging");
+        sudoAskpassEdit = new QLineEdit("/opt/homebrew/bin/ssh-askpass");
         cfgForm->addRow("Port (e.g. cu.usbmodem101):", portEdit);
         cfgForm->addRow("Baudrate (bps):", baudEdit);
         cfgForm->addRow("APN:", apnEdit);
         cfgForm->addRow("PPP User:", userEdit);
         cfgForm->addRow("PPP Password:", passEdit);
-        cfgForm->addRow(verboseCheck);
+        cfgForm->addRow("SUDO_ASKPASS path:", sudoAskpassEdit);
         cfgBox->setLayout(cfgForm);
         left->addWidget(cfgBox);
 
@@ -770,7 +769,7 @@ private slots:
         QString apn = apnEdit->text().trimmed();
         QString user = userEdit->text().trimmed();
         QString pass = passEdit->text();
-        bool verbose = verboseCheck->isChecked();
+        QString sudoAskPass = sudoAskpassEdit->text().trimmed();
 
         if (port.isEmpty())
         {
@@ -785,7 +784,7 @@ private slots:
                                   Q_ARG(QString, apn),
                                   Q_ARG(QString, user),
                                   Q_ARG(QString, pass),
-                                  Q_ARG(bool, verbose));
+                                  Q_ARG(QString, sudoAskPass));
 
         startBtn->setEnabled(false);
         stopBtn->setEnabled(true);
@@ -814,7 +813,7 @@ private:
     QLineEdit *apnEdit;
     QLineEdit *userEdit;
     QLineEdit *passEdit;
-    QCheckBox *verboseCheck;
+    QLineEdit *sudoAskpassEdit;
     QListWidget *seqList;
     QPlainTextEdit *logs;
     QPushButton *startBtn;
